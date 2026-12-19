@@ -44,38 +44,49 @@ export function renderTryQuizView({ store, app, params }) {
   const method = direction === 'en-ja' ? 'choice' : settings.method; // 'keyboard' | 'choice'
   const words = params.sessionWords || store.getBlockWords(deck, blockId);
 
+  const questionStates = new Array(words.length);
+
   const state = {
     index: 0,
-    finished: false,
-    answered: false,
-    answeredAt: 0,
-    isCorrect: false,
-    userInput: '',
-    selectedNo: null,
-    hintLevel: 0,           // keyboard: number of revealed letters; choice: 0 or 1 (50/50)
-    eliminatedNos: new Set(),
-    showDetail: false,      // pre-answer masked example hint OR post-answer full detail!
-    showMaskedNotes: false, // optional masked notes toggle inside pre-answer hint sheet
-    choices: [],
-    results: []             // { word, isCorrect }
+    finished: false
   };
 
   let containerRoot = null;
 
-  function initQuestion(idx) {
-    state.index = idx;
-    state.answered = false;
-    state.isCorrect = false;
-    state.userInput = '';
-    state.selectedNo = null;
-    state.hintLevel = 0;
-    state.eliminatedNos = new Set();
-    state.showDetail = false;
-    state.showMaskedNotes = false;
-    state.choices = method === 'choice' ? buildChoices(words[idx], deck.words) : [];
+  function ensureQuestionState(idx) {
+    if (!questionStates[idx]) {
+      questionStates[idx] = {
+        answered: false,
+        answeredAt: 0,
+        isCorrect: false,
+        userInput: '',
+        selectedNo: null,
+        hintLevel: 0,           // choice: 0 or 1 (50/50)
+        eliminatedNos: new Set(),
+        showDetail: false,      // pre-answer masked example hint OR post-answer full detail!
+        showMaskedNotes: false, // optional masked notes toggle inside pre-answer hint sheet
+        choices: method === 'choice' ? buildChoices(words[idx], deck.words) : []
+      };
+    }
+    return questionStates[idx];
   }
 
-  initQuestion(0);
+  function getQ() {
+    return ensureQuestionState(state.index);
+  }
+
+  function getAnsweredResults() {
+    const results = [];
+    for (let i = 0; i < words.length; i++) {
+      const q = questionStates[i];
+      if (q && q.answered) {
+        results.push({ word: words[i], isCorrect: q.isCorrect });
+      }
+    }
+    return results;
+  }
+
+  ensureQuestionState(0);
 
   function playFirstLetterHintFlow(targetWord) {
     const track = containerRoot?.querySelector('#hint-flow-track');
@@ -91,55 +102,65 @@ export function renderTryQuizView({ store, app, params }) {
 
   function advanceQuestion() {
     if (state.index + 1 < words.length) {
-      initQuestion(state.index + 1);
-      paint(true);
+      state.index += 1;
+      const nextQ = ensureQuestionState(state.index);
+      paint(!nextQ.answered);
     } else {
       state.finished = true;
       paint(false);
     }
   }
 
+  function goPreviousQuestion() {
+    if (state.index > 0) {
+      state.index -= 1;
+      const prevQ = ensureQuestionState(state.index);
+      paint(!prevQ.answered);
+    }
+  }
+
   async function submitKeyboardAnswer(isDontKnow = false) {
-    if (state.answered) return;
+    const q = getQ();
+    if (q.answered) return;
     const word = words[state.index];
     const inputEl = containerRoot.querySelector('#try-input');
-    const typed = isDontKnow ? '' : (inputEl ? inputEl.value : state.userInput);
-    state.userInput = typed;
-    const ok = !isDontKnow && isSpellingCorrect(typed, word.word);
-    state.answered = true;
-    state.answeredAt = Date.now();
-    state.isCorrect = ok;
-    state.showDetail = false;
-    state.results.push({ word, isCorrect: ok });
+    const typed = isDontKnow ? '' : (inputEl ? inputEl.value : q.userInput);
+    q.userInput = typed;
+    const ok = !isDontKnow && typed.trim() !== '' && isSpellingCorrect(typed, word.word);
+    q.answered = true;
+    q.answeredAt = Date.now();
+    q.isCorrect = ok;
+    q.showDetail = false;
     await store.recordTryResult(deck.id, word.no, ok);
     paint(false);
   }
 
   async function submitChoiceAnswer(chosenWordNo, isDontKnow = false) {
-    if (state.answered) return;
+    const q = getQ();
+    if (q.answered) return;
     const word = words[state.index];
     const ok = !isDontKnow && chosenWordNo === word.no;
-    state.answered = true;
-    state.answeredAt = Date.now();
-    state.isCorrect = ok;
-    state.selectedNo = isDontKnow ? null : chosenWordNo;
-    state.showDetail = false;
-    state.results.push({ word, isCorrect: ok });
+    q.answered = true;
+    q.answeredAt = Date.now();
+    q.isCorrect = ok;
+    q.selectedNo = isDontKnow ? null : chosenWordNo;
+    q.showDetail = false;
     await store.recordTryResult(deck.id, word.no, ok);
     paint(false);
   }
 
   function triggerHint() {
-    if (state.answered) return;
+    const q = getQ();
+    if (q.answered) return;
     const word = words[state.index];
     if (method === 'keyboard') {
       playFirstLetterHintFlow(word.word);
     } else {
-      if (state.hintLevel === 0) {
-        const wrongChoices = state.choices.filter((c) => c.no !== word.no);
+      if (q.hintLevel === 0) {
+        const wrongChoices = q.choices.filter((c) => c.no !== word.no);
         const toEliminate = shuffle(wrongChoices).slice(0, 2);
-        toEliminate.forEach((c) => state.eliminatedNos.add(c.no));
-        state.hintLevel = 1;
+        toEliminate.forEach((c) => q.eliminatedNos.add(c.no));
+        q.hintLevel = 1;
         paint(false);
       }
     }
@@ -160,9 +181,10 @@ export function renderTryQuizView({ store, app, params }) {
   }
 
   function buildSummaryHtml() {
-    const total = state.results.length;
-    const correct = state.results.filter((r) => r.isCorrect).length;
-    const wrongList = state.results.filter((r) => !r.isCorrect);
+    const results = getAnsweredResults();
+    const total = results.length;
+    const correct = results.filter((r) => r.isCorrect).length;
+    const wrongList = results.filter((r) => !r.isCorrect);
     const correctPct = total ? (correct / total) * 100 : 0;
     const wrongPct = total ? (wrongList.length / total) * 100 : 0;
 
@@ -238,6 +260,7 @@ export function renderTryQuizView({ store, app, params }) {
 
   function buildQuizHtml() {
     const word = words[state.index];
+    const q = getQ();
     const progress = store.getWordProgress(deck.id, word.no);
     const { primary } = splitMeaning(word.meaning);
     const brushTone = getBrushTone(progress);
@@ -254,7 +277,7 @@ export function renderTryQuizView({ store, app, params }) {
 
     // Interactive answer area
     let interactionHtml = '';
-    if (!state.answered) {
+    if (!q.answered) {
       if (method === 'keyboard') {
         interactionHtml = `
           <form id="try-keyboard-form" class="try-input-area" autocomplete="off">
@@ -263,7 +286,7 @@ export function renderTryQuizView({ store, app, params }) {
               id="try-input"
               class="try-text-input"
               type="text"
-              value="${escapeHtml(state.userInput)}"
+              value="${escapeHtml(q.userInput)}"
               placeholder="英単語を入力"
               autocomplete="off"
               autocorrect="off"
@@ -279,10 +302,10 @@ export function renderTryQuizView({ store, app, params }) {
         `;
       } else {
         const keys = ['A', 'B', 'C', 'D'];
-        const choiceButtons = state.choices
+        const choiceButtons = q.choices
           .map((choice, i) => {
             const label = direction === 'en-ja' ? splitMeaning(choice.meaning).primary : choice.word;
-            const eliminated = state.eliminatedNos.has(choice.no);
+            const eliminated = q.eliminatedNos.has(choice.no);
             return `
               <button
                 type="button"
@@ -306,21 +329,21 @@ export function renderTryQuizView({ store, app, params }) {
     } else {
       // Answered feedback state
       const diffLine =
-        method === 'keyboard' && !state.isCorrect
-          ? `<div class="result-your-input">あなたの解答：${renderSpellingDiffHtml(state.userInput, word.word)}</div>`
+        method === 'keyboard' && !q.isCorrect
+          ? `<div class="result-your-input">あなたの解答：${renderSpellingDiffHtml(q.userInput, word.word)}</div>`
           : '';
 
       const choiceReviewHtml =
         method === 'choice'
           ? `
             <div class="choice-grid">
-              ${state.choices
+              ${q.choices
                 .map((choice, i) => {
                   const keys = ['A', 'B', 'C', 'D'];
                   const label = direction === 'en-ja' ? splitMeaning(choice.meaning).primary : choice.word;
                   let cls = '';
                   if (choice.no === word.no) cls = 'choice-btn--correct';
-                  else if (choice.no === state.selectedNo) cls = 'choice-btn--wrong';
+                  else if (choice.no === q.selectedNo) cls = 'choice-btn--wrong';
                   return `
                     <div class="choice-btn ${cls}">
                       <span class="choice-key">${keys[i]}</span>
@@ -334,10 +357,10 @@ export function renderTryQuizView({ store, app, params }) {
           : '';
 
       interactionHtml = `
-        <div class="result-banner ${state.isCorrect ? 'result-banner--correct' : 'result-banner--wrong'}">
+        <div class="result-banner ${q.isCorrect ? 'result-banner--correct' : 'result-banner--wrong'}">
           <div class="result-banner-head">
-            <span class="result-badge ${state.isCorrect ? 'result-badge--correct' : 'result-badge--wrong'}">
-              ${state.isCorrect ? '○ 正解！' : '× 不正解'}
+            <span class="result-badge ${q.isCorrect ? 'result-badge--correct' : 'result-badge--wrong'}">
+              ${q.isCorrect ? '○ 正解！' : '× 不正解'}
             </span>
             ${renderPosBadges(word.pos, 'sm')}
           </div>
@@ -351,7 +374,7 @@ export function renderTryQuizView({ store, app, params }) {
         <div class="try-input-btn-row">
           <button type="button" class="outline-btn outline-btn--cyan" id="btn-toggle-detail-inline">
             ${icons.bookDetail()}
-            <span>${state.showDetail ? '例文・語法を閉じる' : '例文・語法・派生を見る'}</span>
+            <span>${q.showDetail ? '例文・語法を閉じる' : '例文・語法・派生を見る'}</span>
           </button>
           <button type="button" class="outline-btn outline-btn--primary" id="btn-next-question">
             ${state.index + 1 < words.length ? '次の問題へ →' : 'テスト結果を見る →'}
@@ -361,14 +384,14 @@ export function renderTryQuizView({ store, app, params }) {
     }
 
     // Inline detail / pre-answer spoiler-free example hint panel
-    const hintMode = state.answered ? null : direction === 'ja-en' ? 'mask-en' : 'hide-ja';
-    const detailHeaderText = state.answered
+    const hintMode = q.answered ? null : direction === 'ja-en' ? 'mask-en' : 'hide-ja';
+    const detailHeaderText = q.answered
       ? '語法・派生・例文'
       : direction === 'ja-en'
       ? '例文ヒント（対象語は伏せ字）'
       : '例文ヒント（英文コンテキスト）';
 
-    const detailPanelHtml = state.showDetail
+    const detailPanelHtml = q.showDetail
       ? `
         <section class="try-detail-card" id="try-detail-card">
           <div class="try-detail-header">
@@ -380,15 +403,15 @@ export function renderTryQuizView({ store, app, params }) {
           </div>
           ${renderDetailSection(word, {
             hintMode,
-            showMaskedNotes: state.showMaskedNotes
+            showMaskedNotes: q.showMaskedNotes
           })}
         </section>
       `
       : '';
 
     const hintDisabled =
-      state.answered ||
-      (method === 'choice' && state.hintLevel >= 1);
+      q.answered ||
+      (method === 'choice' && q.hintLevel >= 1);
 
     return `
       <header class="app-header">
@@ -434,15 +457,15 @@ export function renderTryQuizView({ store, app, params }) {
           <button type="button" class="toolbar-btn ${progress.marked ? 'toolbar-btn--marked' : ''}" id="btn-marker" aria-label="マーカー切替">
             ${icons.highlighter(progress.marked)}
           </button>
-          <button type="button" class="toolbar-btn" id="btn-next-toolbar" aria-label="${state.answered ? '次の問題' : 'スキップ'}">
+          <button type="button" class="toolbar-btn" id="btn-next-toolbar" aria-label="${q.answered ? '次の問題' : 'スキップ'}">
             ${icons.arrowRight()}
           </button>
           <button type="button" class="toolbar-btn ${hintDisabled ? 'toolbar-btn--disabled' : ''}" id="btn-hint" ${hintDisabled ? 'disabled' : ''} aria-label="ヒント">
             ${icons.hintCircle()}
           </button>
-          <button type="button" class="toolbar-btn ${state.showDetail ? 'toolbar-btn--active' : ''}" id="btn-detail-toolbar" aria-label="例文・詳細を表示" title="例文・詳細を表示">
+          <button type="button" class="toolbar-btn ${q.showDetail ? 'toolbar-btn--active' : ''}" id="btn-detail-toolbar" aria-label="例文・詳細を表示" title="例文・詳細を表示">
             ${icons.bookDetail()}
-            <span class="toolbar-btn-label">${state.answered ? '詳細' : '例文'}</span>
+            <span class="toolbar-btn-label">${q.answered ? '詳細' : '例文'}</span>
           </button>
         </div>
       </footer>
@@ -454,7 +477,8 @@ export function renderTryQuizView({ store, app, params }) {
     containerRoot.innerHTML = state.finished ? buildSummaryHtml() : buildQuizHtml();
     bindDomEvents();
 
-    if (focusInput && !state.finished && !state.answered && method === 'keyboard') {
+    const q = !state.finished ? getQ() : null;
+    if (focusInput && q && !q.answered && method === 'keyboard') {
       const input = containerRoot.querySelector('#try-input');
       if (input) {
         input.focus();
@@ -467,7 +491,7 @@ export function renderTryQuizView({ store, app, params }) {
       }
     }
 
-    if (state.showDetail) {
+    if (q && q.showDetail) {
       const detailEl = containerRoot.querySelector('#try-detail-card');
       detailEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -486,7 +510,7 @@ export function renderTryQuizView({ store, app, params }) {
         app.navigate('block-menu', { blockId })
       );
       containerRoot.querySelector('#btn-retry-wrong')?.addEventListener('click', () => {
-        const wrongWords = state.results.filter((r) => !r.isCorrect).map((r) => r.word);
+        const wrongWords = getAnsweredResults().filter((r) => !r.isCorrect).map((r) => r.word);
         app.navigate('try-quiz', { blockId, sessionWords: wrongWords });
       });
       containerRoot.querySelectorAll('[data-wrong-no]').forEach((btn) => {
@@ -500,6 +524,7 @@ export function renderTryQuizView({ store, app, params }) {
     }
 
     const word = words[state.index];
+    const q = getQ();
 
     containerRoot.querySelector('#btn-back')?.addEventListener('click', () =>
       app.navigate('setup', { blockId, step: 'try' })
@@ -513,15 +538,11 @@ export function renderTryQuizView({ store, app, params }) {
 
     const inputEl = containerRoot.querySelector('#try-input');
     inputEl?.addEventListener('input', (e) => {
-      state.userInput = e.target.value;
+      q.userInput = e.target.value;
     });
 
     containerRoot.querySelector('#try-keyboard-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (!state.userInput.trim()) {
-        app.showToast('英単語を入力するか「わからない」を押してください');
-        return;
-      }
       submitKeyboardAnswer(false);
     });
 
@@ -537,40 +558,33 @@ export function renderTryQuizView({ store, app, params }) {
     });
 
     containerRoot.querySelector('#btn-next-question')?.addEventListener('click', advanceQuestion);
-    containerRoot.querySelector('#btn-next-toolbar')?.addEventListener('click', () => {
-      if (!state.answered) {
-        // Skip without recording as wrong
-        advanceQuestion();
-      } else {
-        advanceQuestion();
-      }
-    });
+    containerRoot.querySelector('#btn-next-toolbar')?.addEventListener('click', advanceQuestion);
 
     containerRoot.querySelector('#btn-hint')?.addEventListener('click', triggerHint);
 
     const toggleDetail = () => {
-      state.showDetail = !state.showDetail;
+      q.showDetail = !q.showDetail;
       paint(false);
     };
     containerRoot.querySelector('#btn-detail-toolbar')?.addEventListener('click', toggleDetail);
     containerRoot.querySelector('#btn-toggle-detail-inline')?.addEventListener('click', toggleDetail);
     containerRoot.querySelector('#btn-close-detail')?.addEventListener('click', () => {
-      state.showDetail = false;
+      q.showDetail = false;
       paint(false);
     });
 
     containerRoot.querySelector('[data-action="toggle-masked-notes"]')?.addEventListener('click', () => {
-      state.showMaskedNotes = !state.showMaskedNotes;
+      q.showMaskedNotes = !q.showMaskedNotes;
       paint(false);
     });
 
     containerRoot.querySelector('#btn-marker')?.addEventListener('click', async () => {
       const next = await store.toggleMarker(deck.id, word.no);
-      paint(!state.answered && method === 'keyboard');
+      paint(!q.answered && method === 'keyboard');
       app.showToast(next.marked ? `No.${word.no} にマーカーを付けました` : 'マーカーを外しました');
     });
 
-    // Left swipe advances to the next question
+    // Horizontal swipe navigation: left = next question, right = previous question
     const stage = containerRoot.querySelector('#try-card-stage');
     let startX = null;
     let startY = null;
@@ -584,8 +598,9 @@ export function renderTryQuizView({ store, app, params }) {
       const dy = e.changedTouches[0].clientY - startY;
       startX = null;
       startY = null;
-      if (dx < -45 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-        advanceQuestion();
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        if (dx < 0) advanceQuestion();
+        if (dx > 0 && state.index > 0) goPreviousQuestion();
       }
     }, { passive: true });
   }
@@ -604,26 +619,36 @@ export function renderTryQuizView({ store, app, params }) {
         if (document.querySelector('.modal-backdrop')) return;
         if (state.finished) return;
         const activeTag = document.activeElement?.tagName;
+        const q = getQ();
 
-        if (state.answered) {
-          if (Date.now() - state.answeredAt < 250) return;
+        if (q.answered) {
+          if (Date.now() - q.answeredAt < 250) return;
           if (e.key === 'Enter' || e.key === 'ArrowRight') {
             e.preventDefault();
             advanceQuestion();
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            goPreviousQuestion();
           } else if (e.key.toLowerCase() === 'd' || e.key === ' ') {
             e.preventDefault();
-            state.showDetail = !state.showDetail;
+            q.showDetail = !q.showDetail;
             paint(false);
           }
+          return;
+        }
+
+        if (activeTag !== 'INPUT' && e.key === 'ArrowLeft') {
+          e.preventDefault();
+          goPreviousQuestion();
           return;
         }
 
         if (method === 'choice' && activeTag !== 'INPUT') {
           const idxMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
           const idx = idxMap[e.key.toLowerCase()];
-          if (idx !== undefined && state.choices[idx] && !state.eliminatedNos.has(state.choices[idx].no)) {
+          if (idx !== undefined && q.choices[idx] && !q.eliminatedNos.has(q.choices[idx].no)) {
             e.preventDefault();
-            submitChoiceAnswer(state.choices[idx].no, false);
+            submitChoiceAnswer(q.choices[idx].no, false);
           }
         }
       };
