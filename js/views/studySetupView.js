@@ -20,6 +20,40 @@ export function renderStudySetupView({ store, app, params }) {
 
   const activeCount = countByScope(settings.scope);
 
+  // Check if there is a saved mid-session resume point for this (deck, block, step)
+  const rawSavedSession = store.getSavedSession(deck.id, blockId, step);
+  const savedWords = rawSavedSession ? store.resolveSessionWords(deck, rawSavedSession.wordNos) : [];
+  const savedSession = rawSavedSession && savedWords.length > 0 ? rawSavedSession : null;
+  const resumeIndex = savedSession
+    ? Math.max(0, Math.min(savedSession.index || 0, savedWords.length - 1))
+    : 0;
+  const resumeWord = savedSession ? savedWords[resumeIndex] : null;
+  const matchesSavedSettings = savedSession
+    ? store.doesSessionMatchSettings(step, savedSession, settings)
+    : false;
+
+  const resumeBannerHtml = savedSession
+    ? matchesSavedSettings
+      ? `
+        <div class="resume-banner">
+          <div class="resume-banner-info">
+            <span class="resume-banner-title">前回の続きから再開できます</span>
+            <span class="resume-banner-meta">${resumeIndex + 1} / ${savedWords.length}（No.${resumeWord.no}）</span>
+          </div>
+          <button type="button" class="resume-banner-btn" id="btn-start-fresh">最初から</button>
+        </div>
+      `
+      : `
+        <div class="resume-banner resume-banner--alt">
+          <div class="resume-banner-info">
+            <span class="resume-banner-title">途中のセットあり（${resumeIndex + 1} / ${savedWords.length}・No.${resumeWord.no}）</span>
+            <span class="resume-banner-meta">「Here we go!」は現在の条件で新しく開始します</span>
+          </div>
+          <button type="button" class="resume-banner-btn resume-banner-btn--cyan" id="btn-resume-saved">続きを再開</button>
+        </div>
+      `
+    : '';
+
   const progressBarHtml =
     step === 'try'
       ? `
@@ -184,6 +218,7 @@ export function renderStudySetupView({ store, app, params }) {
         <span class="hero-go-chevron">${icons.heroLeftChevron()}</span>
       </button>
       ${progressBarHtml}
+      ${resumeBannerHtml}
 
       <div class="setup-settings-wrap">
         <div class="settings-group-title">問題</div>
@@ -213,7 +248,7 @@ export function renderStudySetupView({ store, app, params }) {
   return {
     html,
     mount(root) {
-      const startSession = () => {
+      const launchFreshSession = async () => {
         const list = store.filterAndOrderWords(deck.id, words, {
           scope: settings.scope,
           order: settings.order
@@ -222,10 +257,41 @@ export function renderStudySetupView({ store, app, params }) {
           app.showToast('選択した出題範囲に該当する単語がありません');
           return;
         }
+        await store.clearSession(deck.id, blockId, step);
         if (step === 'try') {
           app.navigate('try-quiz', { blockId, sessionWords: list });
         } else {
           app.navigate('learn-check', { blockId, step, sessionWords: list, index: 0 });
+        }
+      };
+
+      const launchResumedSession = async () => {
+        if (!savedSession) return launchFreshSession();
+        if (savedSession.settingsSnapshot) {
+          await store.updateSettings(step, savedSession.settingsSnapshot);
+        }
+        if (step === 'try') {
+          app.navigate('try-quiz', {
+            blockId,
+            sessionWords: savedWords,
+            resumeSession: savedSession,
+            isRetryWrong: Boolean(savedSession.isRetryWrong)
+          });
+        } else {
+          app.navigate('learn-check', {
+            blockId,
+            step,
+            sessionWords: savedWords,
+            index: resumeIndex
+          });
+        }
+      };
+
+      const startSession = () => {
+        if (savedSession && matchesSavedSettings) {
+          launchResumedSession();
+        } else {
+          launchFreshSession();
         }
       };
 
@@ -235,6 +301,8 @@ export function renderStudySetupView({ store, app, params }) {
       root.querySelector('#btn-home')?.addEventListener('click', () => app.navigate('home'));
       root.querySelector('#btn-hero-go')?.addEventListener('click', startSession);
       root.querySelector('#btn-start-arrow')?.addEventListener('click', startSession);
+      root.querySelector('#btn-start-fresh')?.addEventListener('click', launchFreshSession);
+      root.querySelector('#btn-resume-saved')?.addEventListener('click', launchResumedSession);
       root.querySelector('#btn-open-list')?.addEventListener('click', () =>
         app.navigate('word-list', { blockId })
       );

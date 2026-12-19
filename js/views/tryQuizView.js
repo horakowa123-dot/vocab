@@ -45,9 +45,14 @@ export function renderTryQuizView({ store, app, params }) {
   const words = params.sessionWords || store.getBlockWords(deck, blockId);
 
   const questionStates = new Array(words.length);
+  const wordNos = words.map((w) => w.no);
+  const resumeSession = params.resumeSession || null;
+  const isRetryWrong = Boolean(params.isRetryWrong || resumeSession?.isRetryWrong);
 
   const state = {
-    index: 0,
+    index: resumeSession
+      ? Math.max(0, Math.min(resumeSession.index || 0, words.length - 1))
+      : 0,
     finished: false
   };
 
@@ -71,6 +76,20 @@ export function renderTryQuizView({ store, app, params }) {
     return questionStates[idx];
   }
 
+  // Hydrate previously answered questions when resuming a saved Try session
+  if (resumeSession?.answeredResults && typeof resumeSession.answeredResults === 'object') {
+    for (const [idxKey, savedAns] of Object.entries(resumeSession.answeredResults)) {
+      const idx = parseInt(idxKey, 10);
+      if (Number.isFinite(idx) && idx >= 0 && idx < words.length && savedAns) {
+        const q = ensureQuestionState(idx);
+        q.answered = true;
+        q.isCorrect = Boolean(savedAns.isCorrect);
+        q.userInput = savedAns.userInput || '';
+        q.selectedNo = savedAns.selectedNo ?? null;
+      }
+    }
+  }
+
   function getQ() {
     return ensureQuestionState(state.index);
   }
@@ -86,7 +105,47 @@ export function renderTryQuizView({ store, app, params }) {
     return results;
   }
 
-  ensureQuestionState(0);
+  function persistTrySession() {
+    if (state.finished) return;
+    const answeredResults = {};
+    for (let i = 0; i < words.length; i++) {
+      const q = questionStates[i];
+      if (q && q.answered) {
+        answeredResults[String(i)] = {
+          isCorrect: q.isCorrect,
+          userInput: q.userInput || '',
+          selectedNo: q.selectedNo ?? null
+        };
+      }
+    }
+    const curQ = getQ();
+    // If current word is already answered, resume at the next unanswered word
+    let resumeIdx = state.index;
+    if (curQ.answered) {
+      let nextUnanswered = -1;
+      for (let i = state.index + 1; i < words.length; i++) {
+        if (!questionStates[i]?.answered) {
+          nextUnanswered = i;
+          break;
+        }
+      }
+      resumeIdx = nextUnanswered !== -1 ? nextUnanswered : Math.min(state.index + 1, words.length - 1);
+    }
+    store.saveSession(deck.id, blockId, 'try', {
+      wordNos,
+      index: resumeIdx,
+      answeredResults,
+      isRetryWrong,
+      settingsSnapshot: {
+        direction,
+        method,
+        scope: settings.scope,
+        order: settings.order
+      }
+    });
+  }
+
+  ensureQuestionState(state.index);
 
   function playFirstLetterHintFlow(targetWord) {
     const track = containerRoot?.querySelector('#hint-flow-track');
@@ -104,9 +163,11 @@ export function renderTryQuizView({ store, app, params }) {
     if (state.index + 1 < words.length) {
       state.index += 1;
       const nextQ = ensureQuestionState(state.index);
+      persistTrySession();
       paint(!nextQ.answered);
     } else {
       state.finished = true;
+      store.clearSession(deck.id, blockId, 'try');
       paint(false);
     }
   }
@@ -115,6 +176,7 @@ export function renderTryQuizView({ store, app, params }) {
     if (state.index > 0) {
       state.index -= 1;
       const prevQ = ensureQuestionState(state.index);
+      persistTrySession();
       paint(!prevQ.answered);
     }
   }
@@ -132,6 +194,7 @@ export function renderTryQuizView({ store, app, params }) {
     q.isCorrect = ok;
     q.showDetail = false;
     await store.recordTryResult(deck.id, word.no, ok);
+    persistTrySession();
     paint(false);
   }
 
@@ -146,6 +209,7 @@ export function renderTryQuizView({ store, app, params }) {
     q.selectedNo = isDontKnow ? null : chosenWordNo;
     q.showDetail = false;
     await store.recordTryResult(deck.id, word.no, ok);
+    persistTrySession();
     paint(false);
   }
 
@@ -511,7 +575,7 @@ export function renderTryQuizView({ store, app, params }) {
       );
       containerRoot.querySelector('#btn-retry-wrong')?.addEventListener('click', () => {
         const wrongWords = getAnsweredResults().filter((r) => !r.isCorrect).map((r) => r.word);
-        app.navigate('try-quiz', { blockId, sessionWords: wrongWords });
+        app.navigate('try-quiz', { blockId, sessionWords: wrongWords, isRetryWrong: true });
       });
       containerRoot.querySelectorAll('[data-wrong-no]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -609,8 +673,9 @@ export function renderTryQuizView({ store, app, params }) {
     html: buildQuizHtml(),
     mount(root) {
       containerRoot = root;
+      persistTrySession();
       bindDomEvents();
-      if (method === 'keyboard') {
+      if (method === 'keyboard' && !getQ().answered) {
         const input = containerRoot.querySelector('#try-input');
         setTimeout(() => input?.focus(), 60);
       }

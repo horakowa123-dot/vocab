@@ -85,6 +85,7 @@ class VocabStore {
     this.useLocalFallback = false;
     this.decks = [];
     this.progressByDeck = {}; // { [deckId]: { [wordNo]: WordProgress } }
+    this.sessions = {};       // { [`${deckId}::${blockId}::${step}`]: SavedSession }
     this.activeDeckId = DEFAULT_DECK.id;
     this.settings = clone(DEFAULT_SETTINGS);
   }
@@ -115,6 +116,9 @@ class VocabStore {
       if (metaMap.settings) {
         this.settings = this._mergeSettings(metaMap.settings);
       }
+      if (metaMap.sessions && typeof metaMap.sessions === 'object') {
+        this.sessions = metaMap.sessions;
+      }
     } catch {
       this.useLocalFallback = true;
       this._loadFromLocalStorage();
@@ -143,6 +147,9 @@ class VocabStore {
         if (parsed.settings) {
           this.settings = this._mergeSettings(parsed.settings);
         }
+        if (parsed.sessions && typeof parsed.sessions === 'object') {
+          this.sessions = parsed.sessions;
+        }
         return;
       }
     } catch {
@@ -150,6 +157,7 @@ class VocabStore {
     }
     this.decks = [clone(DEFAULT_DECK)];
     this.progressByDeck = {};
+    this.sessions = {};
     this.activeDeckId = DEFAULT_DECK.id;
     this.settings = clone(DEFAULT_SETTINGS);
   }
@@ -162,6 +170,7 @@ class VocabStore {
         JSON.stringify({
           decks: customDecks,
           progressByDeck: this.progressByDeck,
+          sessions: this.sessions,
           activeDeckId: this.activeDeckId,
           settings: this.settings
         })
@@ -229,6 +238,9 @@ class VocabStore {
     if (!target || target.isBuiltIn) return false;
     this.decks = this.decks.filter((d) => d.id !== deckId);
     delete this.progressByDeck[deckId];
+    for (const key of Object.keys(this.sessions)) {
+      if (key.startsWith(`${deckId}::`)) delete this.sessions[key];
+    }
     if (this.activeDeckId === deckId) {
       this.activeDeckId = DEFAULT_DECK.id;
     }
@@ -238,6 +250,7 @@ class VocabStore {
       await Promise.all([
         idbDelete(this.db, 'decks', deckId),
         idbDelete(this.db, 'progress', deckId),
+        this._persistMeta('sessions', this.sessions),
         this._persistMeta('activeDeckId', this.activeDeckId)
       ]);
     }
@@ -421,6 +434,54 @@ class VocabStore {
     await this._persistMeta('settings', this.settings);
   }
 
+  _sessionKey(deckId, blockId, step) {
+    return `${deckId}::${blockId || 'ALL'}::${step}`;
+  }
+
+  getSavedSession(deckId, blockId, step) {
+    const s = this.sessions[this._sessionKey(deckId, blockId, step)];
+    if (!s || !Array.isArray(s.wordNos) || s.wordNos.length === 0) return null;
+    const hasProgress =
+      (Number(s.index) || 0) > 0 ||
+      Boolean(s.isRetryWrong) ||
+      Object.keys(s.answeredResults || {}).length > 0;
+    if (!hasProgress) return null;
+    return s;
+  }
+
+  async saveSession(deckId, blockId, step, sessionData) {
+    const key = this._sessionKey(deckId, blockId, step);
+    this.sessions[key] = {
+      ...sessionData,
+      updatedAt: Date.now()
+    };
+    await this._persistMeta('sessions', this.sessions);
+  }
+
+  async clearSession(deckId, blockId, step) {
+    const key = this._sessionKey(deckId, blockId, step);
+    if (this.sessions[key]) {
+      delete this.sessions[key];
+      await this._persistMeta('sessions', this.sessions);
+    }
+  }
+
+  resolveSessionWords(deck, wordNos) {
+    const byNo = new Map((deck.words || []).map((w) => [w.no, w]));
+    return (wordNos || []).map((no) => byNo.get(no)).filter(Boolean);
+  }
+
+  doesSessionMatchSettings(step, savedSession, currentSettings) {
+    if (!savedSession?.settingsSnapshot) return false;
+    if (savedSession.isRetryWrong) return false;
+    const snap = savedSession.settingsSnapshot;
+    if (snap.direction !== currentSettings.direction) return false;
+    if (snap.scope !== currentSettings.scope) return false;
+    if (snap.order !== currentSettings.order) return false;
+    if (step === 'try' && snap.method !== currentSettings.method) return false;
+    return true;
+  }
+
   exportBackupJson() {
     const customDecks = this.decks.filter((d) => !d.isBuiltIn);
     return JSON.stringify(
@@ -429,6 +490,7 @@ class VocabStore {
         exportedAt: new Date().toISOString(),
         activeDeckId: this.activeDeckId,
         settings: this.settings,
+        sessions: this.sessions,
         customDecks,
         progressByDeck: this.progressByDeck
       },
@@ -446,6 +508,7 @@ class VocabStore {
     const customDecks = Array.isArray(parsed.customDecks) ? parsed.customDecks : [];
     this.decks = [clone(DEFAULT_DECK), ...customDecks.filter((d) => d.id !== DEFAULT_DECK.id)];
     this.progressByDeck = parsed.progressByDeck || {};
+    this.sessions = parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {};
     if (parsed.settings) {
       this.settings = this._mergeSettings(parsed.settings);
     }
@@ -463,6 +526,7 @@ class VocabStore {
         await idbPut(this.db, 'progress', { deckId, records });
       }
       await this._persistMeta('settings', this.settings);
+      await this._persistMeta('sessions', this.sessions);
       await this._persistMeta('activeDeckId', this.activeDeckId);
     }
   }

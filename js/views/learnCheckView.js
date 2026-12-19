@@ -16,6 +16,19 @@ export function renderLearnCheckView({ store, app, params }) {
   };
 
   let containerRoot = null;
+  const wordNos = words.map((w) => w.no);
+
+  function persistLearnCheckSession() {
+    store.saveSession(deck.id, blockId, step, {
+      wordNos,
+      index: state.index,
+      settingsSnapshot: {
+        direction: settings.direction,
+        scope: settings.scope,
+        order: settings.order
+      }
+    });
+  }
 
   function resetCardVisibility() {
     if (step === 'check') {
@@ -31,6 +44,7 @@ export function renderLearnCheckView({ store, app, params }) {
     if (nextIdx < 0 || nextIdx >= words.length) return;
     state.index = nextIdx;
     resetCardVisibility();
+    persistLearnCheckSession();
     paint();
   }
 
@@ -301,6 +315,7 @@ export function renderLearnCheckView({ store, app, params }) {
       if (state.index < words.length - 1) {
         goIndex(state.index + 1);
       } else {
+        await store.clearSession(deck.id, blockId, step);
         paint();
         app.showToast('最後の単語まで確認しました！');
       }
@@ -311,6 +326,7 @@ export function renderLearnCheckView({ store, app, params }) {
       if (state.index < words.length - 1) {
         goIndex(state.index + 1);
       } else {
+        await store.clearSession(deck.id, blockId, step);
         paint();
         app.showToast('最後の単語に到達しました');
       }
@@ -342,6 +358,7 @@ export function renderLearnCheckView({ store, app, params }) {
     html: buildHtml(),
     mount(root) {
       containerRoot = root;
+      persistLearnCheckSession();
       bindDomEvents();
 
       const onKeyDown = async (e) => {

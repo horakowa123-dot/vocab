@@ -8,6 +8,13 @@ export function renderBlockMenuView({ store, app, params }) {
   const words = store.getBlockWords(deck, blockId);
   const stats = store.getStats(deck.id, words);
 
+  const resumeTag = (step) => {
+    const s = store.getSavedSession(deck.id, blockId, step);
+    if (!s) return '';
+    const idx = Math.min((s.index || 0) + 1, s.wordNos.length);
+    return `<span class="step-resume-badge">途中 ${idx}/${s.wordNos.length}</span>`;
+  };
+
   const html = `
     <header class="app-header">
       <div class="app-header-inner">
@@ -31,7 +38,10 @@ export function renderBlockMenuView({ store, app, params }) {
         <button type="button" class="step-card" data-step="learn">
           <div class="step-card-num">1</div>
           <div class="step-card-body">
-            <h2 class="step-card-title">英単語を覚える</h2>
+            <div class="step-card-title-row">
+              <h2 class="step-card-title">英単語を覚える</h2>
+              ${resumeTag('learn')}
+            </div>
             <p class="step-card-desc">まずは英単語と語義をしっかり覚えましょう。</p>
           </div>
           <div class="step-card-chevron">${icons.chevronRight()}</div>
@@ -40,7 +50,10 @@ export function renderBlockMenuView({ store, app, params }) {
         <button type="button" class="step-card" data-step="check">
           <div class="step-card-num">2</div>
           <div class="step-card-body">
-            <h2 class="step-card-title">覚えた英単語を確認する</h2>
+            <div class="step-card-title-row">
+              <h2 class="step-card-title">覚えた英単語を確認する</h2>
+              ${resumeTag('check')}
+            </div>
             <p class="step-card-desc">英単語を覚えたら、英単語や語義を隠してチェックしてみましょう。</p>
             <div class="step-card-progress">
               <div class="progress-bar" aria-label="確認進捗">
@@ -58,7 +71,10 @@ export function renderBlockMenuView({ store, app, params }) {
         <button type="button" class="step-card" data-step="try">
           <div class="step-card-num">3</div>
           <div class="step-card-body">
-            <h2 class="step-card-title">問題にトライする</h2>
+            <div class="step-card-title-row">
+              <h2 class="step-card-title">問題にトライする</h2>
+              ${resumeTag('try')}
+            </div>
             <p class="step-card-desc">確認を繰り返し自信がついたらテスト問題で最終チェックです。</p>
             <div class="step-card-progress">
               <div class="progress-bar" aria-label="テスト正誤進捗">
