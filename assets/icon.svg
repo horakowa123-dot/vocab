@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0B0C10"/>
+  <rect x="40" y="40" width="96" height="432" rx="28" fill="#0070C0"/>
+  <rect x="164" y="96" width="292" height="52" rx="14" fill="#1C1C1E"/>
+  <rect x="164" y="108" width="180" height="28" rx="8" fill="#1F5F7A"/>
+  <text x="180" y="133" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="30" font-weight="600" fill="#F2F2F7">Vocab</text>
+  <text x="172" y="246" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="72" font-weight="700" fill="#E85B5B">420</text>
+  <rect x="164" y="304" width="292" height="24" rx="8" fill="#3A3A3E"/>
+  <rect x="164" y="304" width="224" height="24" rx="8" fill="#1551C9"/>
+  <rect x="388" y="304" width="38" height="24" rx="4" fill="#9E1B1B"/>
+  <text x="88" y="160" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="68" font-weight="300" fill="#FFFFFF">1</text>
+  <text x="88" y="282" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="68" font-weight="300" fill="#FFFFFF">2</text>
+  <text x="88" y="404" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="68" font-weight="300" fill="#FFFFFF">3</text>
+</svg>

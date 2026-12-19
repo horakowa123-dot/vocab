@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Unit Tests - Vocab App</title>
+  <style>
+    body { font-family: ui-monospace, monospace; background: #111; color: #eee; padding: 20px; }
+    .pass { color: #52e27d; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Unit Tests</h1>
+  <div id="summary">Running...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { parseVocabCsv } from '../js/utils/csvParser.js';
+    import {
+      formatExampleHtml,
+      parseNotes,
+      renderNotesHtml,
+      isSpellingCorrect,
+      splitMeaning
+    } from '../js/utils/textFormat.js';
+    import { DEFAULT_DECK } from '../js/data/defaultDeck.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    let passed = 0;
+    let failed = 0;
+
+    async function test(name, fn) {
+      const li = document.createElement('li');
+      try {
+        await fn();
+        passed++;
+        li.className = 'pass';
+        li.textContent = `PASS: ${name}`;
+      } catch (err) {
+        failed++;
+        li.className = 'fail';
+        li.textContent = `FAIL: ${name} -> ${err.message}`;
+      }
+      resultsEl.appendChild(li);
+    }
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    await test('parseVocabCsv parses full 420-word default-420.csv with quotes & blocks', async () => {
+      const res = await fetch('../data/default-420.csv');
+      const text = await res.text();
+      const parsed = parseVocabCsv(text);
+      assert(parsed.words.length === 420, `expected 420, got ${parsed.words.length}`);
+      assert(parsed.blocks.length === 4, `expected 4 blocks, got ${parsed.blocks.length}`);
+      const mantra = parsed.words.find((w) => w.no === 250);
+      assert(mantra.example.startsWith('"Quality over quantity"'), `unexpected #250: ${mantra.example}`);
+    });
+
+    await test('parseVocabCsv supports minimal English headers and auto-blocks', () => {
+      const parsed = parseVocabCsv('word,meaning\nalpha,アルファ\nbeta,ベータ\n');
+      assert(parsed.words.length === 2, 'expected 2 words');
+      assert(parsed.words[0].block === '1-2', `expected block 1-2, got ${parsed.words[0].block}`);
+    });
+
+    await test('formatExampleHtml highlights inflections and masks without spoilers', () => {
+      const ex = "New evidence corroborated the witness's testimony.";
+      const highlighted = formatExampleHtml(ex, 'corroborate', { mask: false });
+      assert(highlighted.includes('<span class="ex-target">corroborated</span>'), highlighted);
+      const masked = formatExampleHtml(ex, 'corroborate', { mask: true });
+      assert(masked.includes('ex-blank') && !masked.toLowerCase().includes('corroborat'), masked);
+    });
+
+    await test('formatExampleHtml handles irregular forgo/forwent/forgone and all 420 built-in examples', () => {
+      assert(formatExampleHtml('He forwent dinner.', 'forgo', { mask: true }).includes('ex-blank'));
+      assert(formatExampleHtml('She has forgone sleep.', 'forgo', { mask: true }).includes('ex-blank'));
+      let misses = 0;
+      for (const w of DEFAULT_DECK.words) {
+        const out = formatExampleHtml(w.example, w.word, { mask: true });
+        if (!out.includes('ex-blank')) misses++;
+      }
+      assert(misses === 0, `expected 0 misses across 420 examples, got ${misses}`);
+    });
+
+    await test('parseNotes & renderNotesHtml extract boxed tags and inline POS badges', () => {
+      const raw = '頻出：be afflicted with ~「〜に苦しめられている」 ／ 派生：affliction【名】苦痛、災い、病苦';
+      const rows = parseNotes(raw);
+      assert(rows.length === 2 && rows[0].tag === '頻出' && rows[1].tag === '派生', JSON.stringify(rows));
+      const html = renderNotesHtml(raw);
+      assert(html.includes('pos-n') && html.includes('note-tag'), html);
+    });
+
+    await test('splitMeaning separates slash-divided primary and secondary meanings', () => {
+      const m = splitMeaning('誇大宣伝、過熱ブーム ／ を誇大宣伝する');
+      assert(m.primary === '誇大宣伝、過熱ブーム', m.primary);
+      assert(m.secondary.length === 1 && m.secondary[0] === 'を誇大宣伝する', JSON.stringify(m.secondary));
+    });
+
+    await test('isSpellingCorrect normalizes whitespace, case, and unicode hyphens', () => {
+      assert(isSpellingCorrect('  Corroborate ', 'corroborate'));
+      assert(isSpellingCorrect('far‐fetched', 'far-fetched'));
+      assert(!isSpellingCorrect('coroborate', 'corroborate'));
+    });
+
+    summaryEl.textContent = failed === 0
+      ? `ALL UNIT TESTS PASSED (${passed}/${passed})`
+      : `TESTS FAILED (${passed} passed, ${failed} failed)`;
+    summaryEl.className = failed === 0 ? 'pass' : 'fail';
+  </script>
+</body>
+</html>
