@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vocab-target-pwa-v6';
+const CACHE_NAME = 'vocab-target-pwa-v7';
 
 const ASSETS = [
   './',

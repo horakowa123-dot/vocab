@@ -1187,25 +1187,28 @@ button {
   font-weight: 700;
   color: #8e8e93;
   line-height: 1;
+  white-space: nowrap;
   user-select: none;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
-  will-change: left, opacity;
+  will-change: left, transform, opacity;
   animation: hintFlowAcross 1.6s linear forwards;
 }
 
 @keyframes hintFlowAcross {
   0% {
     left: 100%;
+    transform: translateX(0);
     opacity: 0;
   }
-  12% {
+  10% {
     opacity: 0.92;
   }
-  85% {
+  88% {
     opacity: 0.92;
   }
   100% {
-    left: -36px;
+    left: 0%;
+    transform: translateX(-100%);
     opacity: 0;
   }
 }

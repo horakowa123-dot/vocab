@@ -147,14 +147,21 @@ export function renderTryQuizView({ store, app, params }) {
 
   ensureQuestionState(state.index);
 
-  function playFirstLetterHintFlow(targetWord) {
+  function playHintFlow(targetWord) {
     const track = containerRoot?.querySelector('#hint-flow-track');
-    const firstChar = (targetWord || '').trim().charAt(0);
-    if (!track || !firstChar) return;
+    const clean = (targetWord || '').trim();
+    if (!track || !clean) return;
+    const inputEl = containerRoot?.querySelector('#try-input');
+    const typed = (inputEl ? inputEl.value : getQ().userInput || '').trim();
+    const revealLen = Math.min(clean.length, typed.length + 1);
+    const hintText = clean.slice(0, revealLen);
+
     track.innerHTML = '';
     const span = document.createElement('span');
     span.className = 'hint-flow-letter';
-    span.textContent = firstChar;
+    span.textContent = hintText;
+    const durationSec = (1.6 + Math.min(hintText.length - 1, 12) * 0.12).toFixed(2);
+    span.style.animationDuration = `${durationSec}s`;
     span.addEventListener('animationend', () => span.remove(), { once: true });
     track.appendChild(span);
   }
@@ -218,7 +225,7 @@ export function renderTryQuizView({ store, app, params }) {
     if (q.answered) return;
     const word = words[state.index];
     if (method === 'keyboard') {
-      playFirstLetterHintFlow(word.word);
+      playHintFlow(word.word);
     } else {
       if (q.hintLevel === 0) {
         const wrongChoices = q.choices.filter((c) => c.no !== word.no);
